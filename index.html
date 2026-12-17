@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>업무 기록</title>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--text:#1f1f1e;--sub:#6b6b67;--muted:#9a9a95;--line:rgba(0,0,0,.09);--chip:#efefec;--warn:#8a5a0b}
+@media(prefers-color-scheme:dark){:root{--bg:#1a1a19;--card:#232322;--text:#ececea;--sub:#a3a39e;--muted:#7c7c78;--line:rgba(255,255,255,.1);--chip:#2e2e2c;--warn:#efb45a}}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font-family:"Pretendard","Malgun Gothic","Apple SD Gothic Neo",system-ui,sans-serif;font-size:15px}
+.hidden{display:none!important}
+#lock{max-width:380px;margin:0 auto;padding:18vh 20px 0}
+#lock h1{font-size:22px;font-weight:600;margin:0 0 6px}#lock p{color:var(--sub);font-size:14px;margin:0 0 18px}
+input[type=password]{width:100%;font:inherit;font-size:16px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)}
+label.rem{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--sub);margin:12px 0 16px}
+button{font:inherit;cursor:pointer}
+.primary{width:100%;padding:12px;border-radius:10px;border:0;background:#1D9E75;color:#fff;font-size:16px}
+.err{color:var(--warn);font-size:13px;min-height:18px;margin-top:8px}
+#app{display:flex;flex-direction:column;height:100%}
+nav{display:flex;gap:4px;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--bg);padding-top:max(8px,env(safe-area-inset-top))}
+nav button{border:0;background:transparent;color:var(--sub);padding:7px 11px;border-radius:8px;font-size:14px}
+nav button.on{background:var(--chip);color:var(--text)}nav .sp{flex:1}
+#frame{flex:1;width:100%;border:0;background:var(--bg)}
+#panel{flex:1;overflow:auto;padding:16px 18px}
+.pw{max-width:520px;margin:0 auto}
+.head{display:flex;justify-content:space-between;align-items:baseline}
+.badge{font-size:14px;padding:3px 10px;border-radius:7px;background:var(--chip);color:var(--sub)}
+.badge.on,.badge.pending{background:#E1F5EE;color:#085041}.badge.done{background:#FAECE7;color:#712B13}
+#clock{font-size:28px;font-weight:600}
+#info{color:var(--sub);font-size:14px;margin:6px 0 4px;min-height:20px}
+#upd{color:var(--muted);font-size:12px;margin-bottom:16px}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btns button{border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);padding:22px 8px;font-size:18px}
+#bin{background:#1D9E75;color:#fff;border-color:#1D9E75}#bout{background:#D85A30;color:#fff;border-color:#D85A30}
+.btns .dim{background:var(--chip)!important;color:var(--sub)!important;border-color:var(--line)!important}
+.btns .sm{font-size:15px;padding:16px 8px}
+#msg{font-size:13px;color:var(--sub);margin-top:14px;min-height:18px}
+.empty{color:var(--sub);text-align:center;padding:40px 10px}
+</style>
+</head>
+<body>
+<div id="lock">
+  <h1>업무 기록</h1>
+  <p>비밀번호를 넣으면 이 기기에서 리포트를 풀어 보여 줘요.</p>
+  <input type="password" id="pw" placeholder="비밀번호" autocomplete="current-password">
+  <label class="rem"><input type="checkbox" id="rem" checked> 이 기기에서 기억하기</label>
+  <button class="primary" id="open">열기</button>
+  <div class="err" id="lerr"></div>
+</div>
+
+<div id="app" class="hidden">
+  <nav>
+    <button data-r="panel">출퇴근</button><button data-r="calendar">달력</button><button data-r="today">오늘</button>
+    <span class="sp"></span><button id="lockbtn">잠그기</button>
+  </nav>
+  <div id="panel" class="hidden"><div class="pw">
+    <div class="head"><span class="badge" id="badge">…</span><span id="clock"></span></div>
+    <div id="info"></div><div id="upd"></div>
+    <div class="btns">
+      <button id="bin">출근</button><button id="bout">퇴근</button>
+      <button class="sm" data-go="today">오늘 리포트</button><button class="sm" data-go="calendar">달력</button>
+    </div>
+    <div id="msg"></div>
+  </div></div>
+  <iframe id="frame" class="hidden" sandbox="allow-scripts"></iframe>
+  <div id="empty" class="empty hidden"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const te = new TextEncoder(), td = new TextDecoder();
+const b64d = (s) => Uint8Array.from(atob(s.trim()), (c) => c.charCodeAt(0));
+const b64e = (u8) => { let s = ''; for (const b of u8) s += String.fromCharCode(b); return btoa(s); };
+const S = { cfg: null, key: null, token: null };
+const KEY_STORE = 'worklog_key_v1';
+
+async function importKey(raw) { return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']); }
+async function deriveRaw(pw) {
+  const base = await crypto.subtle.importKey('raw', te.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64d(S.cfg.salt), iterations: S.cfg.iter }, base, 256);
+  return new Uint8Array(bits);
+}
+async function dec(blob) {
+  const raw = b64d(blob);
+  if (td.decode(raw.slice(0, 3)) !== 'WL1') throw new Error('format');
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(3, 15) }, S.key, raw.slice(15));
+  return td.decode(pt);
+}
+async function enc(text) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, S.key, te.encode(text)));
+  const out = new Uint8Array(3 + 12 + ct.length); out.set(te.encode('WL1')); out.set(iv, 3); out.set(ct, 15);
+  return b64e(out);
+}
+
+const api = (path) => `${S.cfg.api || 'https://api.github.com'}/repos/${S.cfg.owner}/${S.cfg.repo}/contents/${path}`;
+const hdr = () => ({ Authorization: 'Bearer ' + S.token, 'X-GitHub-Api-Version': '2022-11-28' });
+async function ghRaw(path) {
+  const r = await fetch(api(path) + '?t=' + Date.now(), { headers: { ...hdr(), Accept: 'application/vnd.github.raw+json' }, cache: 'no-store' });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error('GitHub ' + r.status);
+  return r.text();
+}
+async function ghPut(path, text) {
+  const r = await fetch(api(path), { method: 'PUT', headers: { ...hdr(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'command', content: btoa(text) }) });
+  if (!r.ok) throw new Error('GitHub ' + r.status);
+}
+async function getJSON(path) { const t = await ghRaw(path); return t ? JSON.parse(await dec(t)) : null; }
+
+// ---------- 잠금 ----------
+async function unlockWith(raw, remember) {
+  S.key = await importKey(raw);
+  S.token = await dec(S.cfg.token);  // 비밀번호가 틀리면 여기서 실패
+  if (remember) localStorage.setItem(KEY_STORE, b64e(raw)); else sessionStorage.setItem(KEY_STORE, b64e(raw));
+  $('lock').classList.add('hidden'); $('app').classList.remove('hidden');
+  route();
+}
+$('open').onclick = async () => {
+  const pw = $('pw').value; if (!pw) { $('lerr').textContent = '비밀번호를 넣어 주세요'; return; }
+  $('lerr').textContent = '여는 중…';
+  try { await unlockWith(await deriveRaw(pw), $('rem').checked); $('pw').value = ''; }
+  catch (e) { $('lerr').textContent = '비밀번호가 맞지 않아요'; }
+};
+$('pw').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('open').click(); });
+$('pw').addEventListener('input', () => { $('lerr').textContent = ''; });
+$('lockbtn').onclick = () => { localStorage.removeItem(KEY_STORE); sessionStorage.removeItem(KEY_STORE); location.hash = ''; location.reload(); };
+
+// ---------- 화면 이동 ----------
+function logicalToday() { const d = new Date(Date.now() - 4 * 3600 * 1000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function pathToRoute(p) {
+  const u = new URL(p, 'http://x');
+  if (u.pathname === '/calendar' || u.pathname === '/') return 'calendar/' + (u.searchParams.get('ym') || logicalToday().slice(0, 7));
+  const m = u.pathname.match(/^\/(report|month)\/([\d-]+)$/); if (m) return m[1] + '/' + m[2];
+  if (u.pathname === '/panel') return 'panel';
+  return null;
+}
+document.querySelectorAll('nav [data-r], [data-go]').forEach((b) => b.onclick = () => {
+  const r = b.dataset.r || b.dataset.go;
+  location.hash = r === 'calendar' ? 'calendar/' + logicalToday().slice(0, 7) : r === 'today' ? 'report/' + logicalToday() : r;
+});
+window.addEventListener('message', (e) => { if (e.source === $('frame').contentWindow && e.data && e.data.wl === 'nav') { const r = pathToRoute(e.data.path); if (r) location.hash = r; } });
+window.addEventListener('hashchange', route);
+
+const NAV_SCRIPT = '<script>document.addEventListener("click",function(e){var a=e.target.closest("a");if(!a)return;var h=a.getAttribute("href");if(h&&h.charAt(0)=="/"){e.preventDefault();parent.postMessage({wl:"nav",path:h},"*");}});<\/script>';
+
+function show(which) {
+  ['panel', 'frame', 'empty'].forEach((id) => $(id).classList.toggle('hidden', id !== which));
+}
+async function route() {
+  if (!S.key) return;
+  const r = location.hash.slice(1) || 'panel';
+  const tab = r.startsWith('calendar') ? 'calendar' : r.startsWith('report/' + logicalToday()) ? 'today' : r === 'panel' ? 'panel' : '';
+  document.querySelectorAll('nav [data-r]').forEach((b) => b.classList.toggle('on', b.dataset.r === tab));
+  if (r === 'panel') { show('panel'); loadStatus(); return; }
+  const [kind, id] = r.split('/');
+  $('empty').textContent = '불러오는 중…'; show('empty');
+  try {
+    const blob = await ghRaw(`pages/${kind}-${id}.enc`);
+    if (!blob) {
+      $('empty').textContent = kind === 'report' ? (id === logicalToday() ? '오늘 리포트는 퇴근하면 만들어져요.' : '이날 리포트가 없어요.')
+        : kind === 'month' ? '이달 결산이 아직 없어요.' : '이달 기록이 아직 없어요.';
+      return;
+    }
+    let html = await dec(blob);
+    html = html.replace('</body>', NAV_SCRIPT + '</body>');
+    $('frame').srcdoc = html; show('frame');
+  } catch (e) { $('empty').textContent = '불러오지 못했어요: ' + e.message; }
+}
+
+// ---------- 출퇴근 ----------
+const LABEL_CLS = (s) => s;
+function tick() { $('clock').textContent = new Date().toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' }); }
+async function loadStatus() {
+  try {
+    const s = await getJSON('status.enc');
+    if (!s) { $('info').textContent = 'PC에서 아직 상태를 올리지 않았어요'; return null; }
+    $('badge').textContent = s.label; $('badge').className = 'badge ' + LABEL_CLS(s.status);
+    $('info').textContent = [s.checkin ? '출근 ' + s.checkin : null, '작업 ' + s.worked, s.checkout ? '퇴근 ' + s.checkout : null].filter(Boolean).join(' · ');
+    const mins = Math.round((Date.now() / 1000 - s.updated) / 60);
+    $('upd').textContent = `PC 기준 ${s.updated_text} 상태` + (mins > 20 ? ` (${mins}분 전 — PC가 꺼져 있을 수 있어요)` : '');
+    const working = s.status === 'on' || s.status === 'pending';
+    $('bin').classList.toggle('dim', working); $('bout').classList.toggle('dim', !working);
+    return s;
+  } catch (e) { $('info').textContent = '상태를 불러오지 못했어요: ' + e.message; return null; }
+}
+async function send(cmd) {
+  const msg = cmd === 'checkin' ? '출근할까요?' : '퇴근할까요? PC에서 리포트를 만들어요.';
+  if (!confirm(msg)) return;
+  const ts = Date.now(), id = crypto.randomUUID();
+  $('msg').textContent = '보내는 중…';
+  try {
+    await ghPut(`commands/${ts}-${id.slice(0, 8)}.enc`, await enc(JSON.stringify({ cmd, ts, id })));
+    $('msg').textContent = '보냈어요. PC가 1분 안에 확인해요.';
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 10000));
+      const s = await loadStatus();
+      if (s && s.updated * 1000 > ts) { $('msg').textContent = 'PC에 반영됐어요.'; return; }
+    }
+    $('msg').textContent = '아직 반영되지 않았어요. 연구실 PC가 꺼져 있는지 확인해 주세요.';
+  } catch (e) { $('msg').textContent = '보내지 못했어요: ' + e.message; }
+}
+$('bin').onclick = () => send('checkin');
+$('bout').onclick = () => send('checkout');
+
+// ---------- 시작 ----------
+(async () => {
+  tick(); setInterval(tick, 10000);
+  setInterval(() => { if (S.key && (location.hash.slice(1) || 'panel') === 'panel') loadStatus(); }, 60000);
+  try { S.cfg = await (await fetch('config.json', { cache: 'no-store' })).json(); }
+  catch (e) { $('lerr').textContent = '설정 파일을 읽지 못했어요'; return; }
+  const saved = localStorage.getItem(KEY_STORE) || sessionStorage.getItem(KEY_STORE);
+  if (saved) { try { await unlockWith(b64d(saved), !!localStorage.getItem(KEY_STORE)); } catch (e) { localStorage.removeItem(KEY_STORE); } }
+})();
+</script>
+</body>
+</html>
