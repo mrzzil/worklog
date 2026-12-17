@@ -7,6 +7,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>업무 기록</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#1D9E75">
 <style>
 :root{--bg:#f7f7f5;--card:#fff;--text:#1f1f1e;--sub:#6b6b67;--muted:#9a9a95;--line:rgba(0,0,0,.09);--chip:#efefec;--warn:#8a5a0b}
 @media(prefers-color-scheme:dark){:root{--bg:#1a1a19;--card:#232322;--text:#ececea;--sub:#a3a39e;--muted:#7c7c78;--line:rgba(255,255,255,.1);--chip:#2e2e2c;--warn:#efb45a}}
@@ -208,6 +212,7 @@ $('bin').onclick = () => send('checkin');
 $('bout').onclick = () => send('checkout');
 
 // ---------- 시작 ----------
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 (async () => {
   tick(); setInterval(tick, 10000);
   setInterval(() => { if (S.key && (location.hash.slice(1) || 'panel') === 'panel') loadStatus(); }, 60000);
